@@ -377,3 +377,65 @@ test("foreground runs announce the job id on stderr immediately", () => {
   assert.match(res.stderr, /^agy job task-\S+ started \(collect with: result task-\S+ --wait\)/);
   assert.equal(res.stdout.trim(), "ok");
 });
+
+const modelOf = (call) => {
+  const i = call.args.indexOf("--model");
+  return i === -1 ? null : call.args[i + 1];
+};
+
+test("unavailable default model falls back to the agy models list and caches the winner", () => {
+  const sb = makeSandbox();
+  const env = { FAKE_AGY_DENY_MODELS: "default,m-a", FAKE_AGY_MODELS: "m-a\tA\nm-b\tB\n", FAKE_AGY_RESPONSE: "ok" };
+  const res = companion(sb, ["task", "hi"], env);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), "ok");
+  const runs = agyCalls(sb).filter((c) => c.args.includes("-p"));
+  assert.deepEqual(runs.map(modelOf), [null, "m-a", "m-b"]);
+  const job = JSON.parse(companion(sb, ["status", "--json"]).stdout)[0];
+  assert.equal(job.model, "m-b");
+
+  companion(sb, ["task", "again"], env);
+  const again = agyCalls(sb).filter((c) => c.args.includes("-p")).slice(3);
+  assert.deepEqual(again.map(modelOf), ["m-b"], "cached model is tried first");
+});
+
+test("AGY_FALLBACK_MODELS overrides the discovered list; explicit --model is tried first", () => {
+  const sb = makeSandbox();
+  const res = companion(sb, ["task", "--model", "m-x", "hi"], {
+    FAKE_AGY_DENY_MODELS: "m-x",
+    AGY_FALLBACK_MODELS: "m-y, m-z",
+    FAKE_AGY_RESPONSE: "ok",
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(agyCalls(sb).filter((c) => c.args.includes("-p")).map(modelOf), ["m-x", "m-y"]);
+});
+
+test("model fallback stops at AGY_MAX_MODEL_ATTEMPTS and other errors are not retried", () => {
+  const sb = makeSandbox();
+  const res = companion(sb, ["task", "hi"], {
+    FAKE_AGY_DENY_MODELS: "default,m-a,m-b",
+    FAKE_AGY_MODELS: "m-a\tA\nm-b\tB\nm-c\tC\n",
+    AGY_MAX_MODEL_ATTEMPTS: "2",
+  });
+  assert.notEqual(res.status, 0);
+  assert.equal(agyCalls(sb).filter((c) => c.args.includes("-p")).length, 2);
+
+  const sb2 = makeSandbox();
+  companion(sb2, ["task", "hi"], { FAKE_AGY_EXIT: "3" });
+  assert.equal(agyCalls(sb2).filter((c) => c.args.includes("-p")).length, 1);
+});
+
+test("fallback skips effort variants of a refused model family", () => {
+  const sb = makeSandbox();
+  const res = companion(sb, ["task", "hi"], {
+    FAKE_AGY_DENY_MODELS: "default,g4-carbon-high,g4-neon-high,g4-neon-low",
+    FAKE_AGY_DEFAULT_NAME: "g4-carbon-medium",
+    FAKE_AGY_MODELS: "g4-carbon-medium\tA\ng4-carbon-high\tA\ng4-neon-high\tB\ng4-neon-low\tB\ng3-pro-high\tC\n",
+    FAKE_AGY_RESPONSE: "ok",
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(
+    agyCalls(sb).filter((c) => c.args.includes("-p")).map(modelOf),
+    [null, "g4-neon-high", "g3-pro-high"]
+  );
+});

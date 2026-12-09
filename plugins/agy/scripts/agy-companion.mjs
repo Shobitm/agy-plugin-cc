@@ -12,8 +12,8 @@ import {
   buildAgyArgs,
   getAgyAvailability,
   resolveAgyBinary,
-  runAgy,
   runAgySync,
+  runAgyWithFallback,
   validateEffort,
 } from "./lib/agy.mjs";
 import {
@@ -153,7 +153,9 @@ async function executeJob(workspace, job) {
   const fingerprint = () => workspaceFingerprint(job.request.runCwd, { exclude: [stateRoot()] });
   const before = job.write ? null : fingerprint();
   try {
-    const result = await runAgy(job.request.runCwd, job.request.agyArgs, {
+    const result = await runAgyWithFallback(job.request.runCwd, job.request.agyArgs, {
+      cacheFile: path.join(stateRoot(), "model-cache.json"),
+      onAttempt: (model) => updateJob(workspace, job.id, { model: model ?? "(agy default)" }),
       onSpawn: (child) => {
         agyChild = child;
         updateJob(workspace, job.id, { agyPid: child.pid, agyPidStart: processStartTime(child.pid) });
@@ -174,6 +176,8 @@ async function executeJob(workspace, job) {
       status: "completed",
       finishedAt: nowIso(),
       conversationId: result.conversationId,
+      model: result.model,
+      modelsTried: result.modelsTried,
       usage: result.usage,
       warnings: result.warnings,
       rawOutput: result.response,

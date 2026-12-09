@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+
+- Model fallback: if agy reports the chosen model is not available for this account, the run is retried with `$AGY_FALLBACK_MODELS` or, if unset, the models `agy models` lists (up to `AGY_MAX_MODEL_ATTEMPTS`, default 6). Order: `--model`, `$AGY_MODEL`, the last model that worked (cached in the state dir), then agy's default. Once a model is refused, its other effort variants are skipped. Jobs record `model` and `modelsTried`.
+- New `agy-adversarial-review` subagent, so Claude can request an adversarial review without the slash command.
+
 ## 0.2.4
 
 - Windows: job-state writes retry transient `EPERM`/`EBUSY`/`EACCES` (antivirus or indexer holding a file), which could drop job updates under concurrency.
