@@ -16,6 +16,7 @@ Modelled on [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc),
 
 Plus:
 - `agy:agy-rescue` subagent that Claude can call on its own when it is stuck.
+- `agy:agy-adversarial-review` subagent that Claude can call for an adversarial second opinion on changes or a decision.
 - Background jobs with per-repo history and Antigravity conversation resume.
 - Optional stop-time review gate: Antigravity reviews each Claude turn's edits before Claude stops.
 
@@ -41,9 +42,9 @@ From GitHub:
 From a release tarball (offline / air-gapped):
 
 ```bash
-tar -xzf agy-plugin-cc-0.2.4.tar.gz -C ~/plugins
+tar -xzf agy-plugin-cc-0.2.5.tar.gz -C ~/plugins
 # in Claude Code:
-/plugin marketplace add ~/plugins/agy-plugin-cc-0.2.4
+/plugin marketplace add ~/plugins/agy-plugin-cc-0.2.5
 /plugin install agy@agy-plugin-cc
 /reload-plugins
 /agy:setup
@@ -87,6 +88,7 @@ Returns a verdict (`approve` / `needs-attention`) and severity-ordered findings 
 - Writes by default (agy's default mode); `--read-only` uses `agy --mode plan --sandbox` with an integrity check (see below).
 - If a previous rescue conversation exists in this repo, Claude asks whether to continue it or start fresh.
 - `agy models` lists model IDs.
+- Model choice: `--model`, else `$AGY_MODEL`, else the last model that worked, else agy's default. If agy says a model is not available for this account, the run retries with `$AGY_FALLBACK_MODELS` or the `agy models` list, and remembers the one that worked.
 
 ### Jobs
 
@@ -152,6 +154,9 @@ When calling it from another agent, use a long shell timeout. The job ID is prin
 | `AGY_COMPANION_STATE_DIR` | Override the job/config state directory |
 | `AGY_WRITE_MODE` | agy mode for `--write` runs: `default` (default), `auto`, `accept-edits` |
 | `AGY_FOREGROUND_WAIT_SECS` | How long foreground commands wait before handing back the job ID (default 540) |
+| `AGY_MODEL` | Model to use when `--model` is not given (default: last working model, then agy's default) |
+| `AGY_FALLBACK_MODELS` | Comma-separated models to try when the chosen one is not available for the account (default: `agy models` list) |
+| `AGY_MAX_MODEL_ATTEMPTS` | Most models to try per run (default 6) |
 | `AGY_MAX_RUN_SECS` | Hard ceiling on one agy run before it is killed (default 7200) |
 | `XDG_STATE_HOME` | Base for the default state directory |
 

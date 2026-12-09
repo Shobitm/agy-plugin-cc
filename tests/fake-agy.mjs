@@ -21,10 +21,20 @@ if (args[0] === "models") {
     process.stderr.write("not signed in\n");
     process.exit(1);
   }
-  process.stdout.write("gemini-test\tGemini Test\n");
+  process.stdout.write(process.env.FAKE_AGY_MODELS ?? "gemini-test\tGemini Test\n");
   process.exit(0);
 }
 
+if (process.env.FAKE_AGY_DENY_MODELS) {
+  const mi = args.indexOf("--model");
+  const model = mi === -1 ? "default" : args[mi + 1];
+  if (process.env.FAKE_AGY_DENY_MODELS.split(",").includes(model)) {
+    const name = mi === -1 ? (process.env.FAKE_AGY_DEFAULT_NAME ?? "gemini-default") : model;
+    process.stderr.write(`error: ${name} is not available for this account. Select a different model, or contact Google Cloud Support.\n`);
+    process.stdout.write(JSON.stringify({ status: "ERROR", response: "", error: `${name} is not available for this account.` }));
+    process.exit(3);
+  }
+}
 if (process.env.FAKE_AGY_WARN) {
   process.stderr.write(`warning: ${process.env.FAKE_AGY_WARN}\n`);
 }

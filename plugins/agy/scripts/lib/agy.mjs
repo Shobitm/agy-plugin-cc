@@ -234,3 +234,117 @@ export function runAgy(cwd, args, { onSpawn, maxRunSeconds } = {}) {
     });
   });
 }
+
+// ---- Model selection with fallback ----------------------------------------
+// Order: explicit --model, then $AGY_MODEL, then the last model that worked
+// here (cached), then agy's own default. If agy says the model is not
+// available for this account, try $AGY_FALLBACK_MODELS (comma-separated) or,
+// if unset, the models `agy models` lists, up to $AGY_MAX_MODEL_ATTEMPTS.
+// Once a model is refused, its other effort variants (same id without the
+// -low/-medium/-high suffix) are skipped: agy cannot report availability up
+// front and every attempt costs a full CLI start.
+
+const MODEL_UNAVAILABLE = /not available for this account|model .*not (found|supported|available)|PERMISSION_DENIED[^\n]*model/i;
+
+export function isModelUnavailable(error) {
+  return MODEL_UNAVAILABLE.test(String(error?.message ?? error ?? ""));
+}
+
+const modelFamily = (id) => String(id ?? "").replace(/-(minimal|low|medium|high|xhigh|max)$/i, "");
+
+function deniedModelName(error) {
+  return String(error?.message ?? "").match(/([\w.-]+) is not available for this account/)?.[1] ?? null;
+}
+
+function readModelCache(cacheFile) {
+  try {
+    return JSON.parse(fs.readFileSync(cacheFile, "utf8")).model || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeModelCache(cacheFile, model) {
+  try {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    if (model) {
+      fs.writeFileSync(cacheFile, JSON.stringify({ model, updatedAt: new Date().toISOString() }) + "\n");
+    } else {
+      fs.rmSync(cacheFile, { force: true });
+    }
+  } catch {
+    // cache is best effort
+  }
+}
+
+export function listAgyModels() {
+  const res = runAgySync(["models"], { timeout: 60000 });
+  if (res.status !== 0) {
+    return [];
+  }
+  return String(res.stdout ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.split("\t")[0].trim())
+    .filter((id) => /^[\w.-]+$/.test(id));
+}
+
+function withModel(args, model) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--model") {
+      i += 1;
+      continue;
+    }
+    out.push(args[i]);
+  }
+  if (!model) {
+    return out;
+  }
+  const p = out.lastIndexOf("-p");
+  out.splice(p === -1 ? out.length : p, 0, "--model", model);
+  return out;
+}
+
+export async function runAgyWithFallback(cwd, args, { cacheFile, onAttempt, ...options } = {}) {
+  const i = args.indexOf("--model");
+  const explicit = i === -1 ? null : args[i + 1];
+  const cached = cacheFile ? readModelCache(cacheFile) : null;
+  const first = explicit || process.env.AGY_MODEL || cached || null; // null = agy default
+  const maxAttempts = Math.max(1, Number(process.env.AGY_MAX_MODEL_ATTEMPTS ?? 6));
+
+  const tried = [];
+  const deniedFamilies = new Set();
+  let candidates = null;
+  let model = first;
+  for (;;) {
+    tried.push(model);
+    onAttempt?.(model);
+    try {
+      const result = await runAgy(cwd, withModel(args, model), options);
+      if (cacheFile && !explicit && !process.env.AGY_MODEL && model !== cached) {
+        writeModelCache(cacheFile, model);
+      }
+      return { ...result, model: model ?? "(agy default)", modelsTried: tried.map((m) => m ?? "(agy default)") };
+    } catch (error) {
+      if (!isModelUnavailable(error) || tried.length >= maxAttempts) {
+        throw error;
+      }
+      deniedFamilies.add(modelFamily(model ?? deniedModelName(error)));
+      if (cacheFile && model && model === cached) {
+        writeModelCache(cacheFile, null);
+      }
+      if (!candidates) {
+        const env = (process.env.AGY_FALLBACK_MODELS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+        candidates = env.length ? env : listAgyModels();
+      }
+      const next =
+        candidates.find((m) => !tried.includes(m) && !deniedFamilies.has(modelFamily(m))) ??
+        candidates.find((m) => !tried.includes(m));
+      if (!next) {
+        throw error;
+      }
+      process.stderr.write(`agy: model ${model ?? "(agy default)"} not available for this account; trying ${next}\n`);
+      model = next;
+    }
+  }
+}
